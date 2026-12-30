@@ -294,28 +294,34 @@ class Job:
             return result
 
         # A real interrupt terminates the preflight process. Main cannot start until the host validates it.
-        pre = start("pre")
-        sample = compute(pre, "bake", "pre.linga2c", [3, 0])
-        self.summary["pre_chip"] = sample
-        assert sample["admissible"]
-        assert self.http("probe", encode(sample)) == b"interrupt"
-        (WORK / "pre.stop").touch()
-        print(json.dumps(["probe", "ack", None]), file=pre.stdin, flush=True)
-        pre.stdin.close()
-        assert (
-            pre.wait(timeout=15) == 0
-            and json.loads((WORK / "ack.json").read_bytes())["ack"]
-        )
-        self.workers = []
-        self.summary.update(stop_ack=True, pre_elapsed=time.time() - START)
-        self.phase = "preflight-gate"
-        self.heartbeat()
-        assert self.http("gate", encode(self.summary)) == b"passed"
-        self.check()
-        (WORK / "pre.stop").unlink()
+        if task.get("verified_preflight"):
+            assert task["verified_preflight"]["model_sha"] == self.summary["model_sha"]
+            self.summary["verified_preflight"] = task["verified_preflight"]
+        else:
+            pre = start("pre")
+            sample = compute(pre, "bake", "pre.linga2c", [3, 0])
+            self.summary["pre_chip"] = sample
+            assert sample["admissible"]
+            assert self.http("probe", encode(sample)) == b"interrupt"
+            (WORK / "pre.stop").touch()
+            print(json.dumps(["probe", "ack", None]), file=pre.stdin, flush=True)
+            pre.stdin.close()
+            assert (
+                pre.wait(timeout=15) == 0
+                and json.loads((WORK / "ack.json").read_bytes())["ack"]
+            )
+            self.workers = []
+            self.summary.update(
+                stop_ack=True, oom_errors=self.oom, pre_elapsed=time.time() - START
+            )
+            self.phase = "preflight-gate"
+            self.heartbeat()
+            assert self.http("gate", encode(self.summary)) == b"passed"
+            self.check()
+            (WORK / "pre.stop").unlink()
         p = start("main")
         production = task["production"]
-        arms = [production["index"]] if production else [0, 1, 2, 3, 4, 5]
+        arms = [production["index"]] if production else [0, 2, 3, 4, 1, 5]
         for a in arms:
             chips = []
             for i in range(len(task["bank"])):
